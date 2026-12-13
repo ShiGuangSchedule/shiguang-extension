@@ -1,44 +1,71 @@
 import { storage } from '#imports';
-import type { CachedCodeUnit } from './types';
+import type { LocalAdapter, PushedAdapter } from './types';
 
-const STORAGE_KEY = 'local:execution-cache' as const;
-const cacheItem = storage.defineItem<CachedCodeUnit[]>(STORAGE_KEY, {
-  fallback: [],
-});
+const APP_STORAGE_KEY = 'local:execution-cache-app' as const;
+const LOCAL_STORAGE_KEY = 'local:execution-cache-local' as const;
+
+const appCacheItem = storage.defineItem<PushedAdapter[]>(APP_STORAGE_KEY, { fallback: [] });
+const localCacheItem = storage.defineItem<LocalAdapter[]>(LOCAL_STORAGE_KEY, { fallback: [] });
 
 class ExecutionCache {
-  private units: CachedCodeUnit[] = [];
+  private pushed: PushedAdapter[] = [];
+  private local: LocalAdapter[] = [];
   private isReady = false;
 
-  // 启动时从磁盘加载
   async init() {
     if (this.isReady) return;
-    this.units = await cacheItem.getValue();
+    const [pushed, local] = await Promise.all([
+      appCacheItem.getValue(),
+      localCacheItem.getValue(),
+    ]);
+    this.pushed = pushed ?? [];
+    this.local = local ?? [];
     this.isReady = true;
   }
 
-  // 获取所有缓存对象
-  getAll(): CachedCodeUnit[] {
-    return this.units;
+  getPushed(): PushedAdapter[] {
+    return this.pushed;
   }
 
-  // 全量覆盖（来自本地仓库读取或 WS 全量推送）
-  async replaceAll(newUnits: CachedCodeUnit[]) {
-    this.units = [...newUnits];
-    await cacheItem.setValue(this.units);
+  getLocal(): LocalAdapter[] {
+    return this.local;
   }
 
-  // 追加一条对象（临时测试用）
-  async append(unit: CachedCodeUnit) {
-    this.units.push(unit);
-    await cacheItem.setValue(this.units);
+  getLatestPushed(): PushedAdapter | null {
+    return this.pushed.length ? this.pushed[this.pushed.length - 1] : null;
   }
 
-  // 清空
-  async clear() {
-    this.units = [];
-    await cacheItem.setValue([]);
+  getLatestLocal(): LocalAdapter | null {
+    return this.local.length ? this.local[this.local.length - 1] : null;
   }
+
+  async setPushed(units: PushedAdapter[]) {
+    this.pushed = [...units];
+    await appCacheItem.setValue(this.pushed);
+  }
+
+  async setLocal(units: LocalAdapter[]) {
+    this.local = [...units];
+    await localCacheItem.setValue(this.local);
+  }
+
+  async clearPushed() {
+    await this.setPushed([]);
+  }
+
+  async clearLocal() {
+    await this.setLocal([]);
+  }
+}
+
+/** 监听应用推送缓存变化 */
+export function watchPushedCache(callback: () => void): () => void {
+  return appCacheItem.watch(() => callback());
+}
+
+/** 监听本地适配器缓存变化 */
+export function watchLocalCache(callback: () => void): () => void {
+  return localCacheItem.watch(() => callback());
 }
 
 export const executionCache = new ExecutionCache();

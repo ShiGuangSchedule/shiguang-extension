@@ -2,8 +2,10 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue';
 import type { LocalSchoolEntry, AdapterCategory, LocalAdapterView } from '@/modules/repo/types';
-import { executionCache } from '@/modules/execution/cache';
-import { showSidepanelToast } from '@/composables/useSidepanelToast';
+
+const emit = defineEmits<{
+  (e: 'select', schoolId: string, adapterId: string): void;
+}>();
 
 const {
   isSupported,
@@ -12,17 +14,12 @@ const {
   sortedSchools,
   isLoading,
   errorMessage,
-  hasSavedHandle,
-  restoreSavedRepo,
-  selectAndInitRepo,
   refreshRepo,
-  getAdapterSource,
 } = useRepo();
 
 const searchQuery = ref('');
 const selectedCategory = ref<AdapterCategory>('BACHELOR_AND_ASSOCIATE');
 const currentSchool = ref<LocalSchoolEntry | null>(null);
-const usingAdapterId = ref<string | null>(null);
 
 const categories: { key: AdapterCategory; label: string }[] = [
   { key: 'BACHELOR_AND_ASSOCIATE', label: '本/专科生' },
@@ -91,27 +88,8 @@ function handleBackToList() {
   currentSchool.value = null;
 }
 
-async function handleUseAdapter(view: LocalAdapterView) {
-  if (usingAdapterId.value) return;
-  
-  usingAdapterId.value = view.adapter.adapter_id;
-  try {
-    // 从本地文件读取代码
-    const code = await getAdapterSource(view);
-    
-    // 覆盖写入缓存，供首页卡片执行
-    await executionCache.replaceAll([{
-      name: `${view.school.name} - ${view.adapter.adapter_name}`,
-      code,
-      importUrl: view.adapter.import_url
-    }]);
-    
-    showSidepanelToast('已载入到待执行缓存');
-  } catch (e: any) {
-    showSidepanelToast('获取代码失败: ' + e.message);
-  } finally {
-    usingAdapterId.value = null;
-  }
+function handleUseAdapter(view: LocalAdapterView) {
+  emit('select', view.school.id, view.adapter.adapter_id);
 }
 </script>
 
@@ -121,15 +99,7 @@ async function handleUseAdapter(view: LocalAdapterView) {
 
     <template v-else>
       <div v-if="!repoHandle" class="empty-state">
-        <p class="empty-desc">请选择本地的“适配器仓库”根目录以开始使用。</p>
-        <var-space direction="column" size="normal" align="center">
-          <var-button v-if="hasSavedHandle" type="primary" block :loading="isLoading" @click="restoreSavedRepo">
-            使用上次选择的仓库
-          </var-button>
-          <var-button :type="hasSavedHandle ? 'default' : 'primary'" block :loading="isLoading" @click="selectAndInitRepo">
-            选择本地仓库文件夹
-          </var-button>
-        </var-space>
+        <p class="empty-desc">请先在首页的“本地文件适配器”卡片中选择仓库目录。</p>
       </div>
 
       <div v-else class="main-layout">
@@ -179,16 +149,6 @@ async function handleUseAdapter(view: LocalAdapterView) {
                 </var-input>
               </div>
 
-              <!-- 切换目录按钮 -->
-              <var-button 
-                text 
-                type="primary" 
-                size="small" 
-                @click="selectAndInitRepo"
-                class="toolbar-btn"
-              >
-                切换目录
-              </var-button>
             </div>
 
             <!-- 内部滚动视窗 -->
@@ -257,6 +217,7 @@ async function handleUseAdapter(view: LocalAdapterView) {
                   v-for="item in currentSchoolAdapters"
                   :key="item.adapter.adapter_id"
                   class="card-item adapter-card"
+                  @click="handleUseAdapter(item)"
                 >
                   <div class="flex-between">
                     <span class="card-title">{{ item.adapter.adapter_name }}</span>
@@ -273,18 +234,6 @@ async function handleUseAdapter(view: LocalAdapterView) {
                     </span>
                   </div>
 
-                  <!-- 载入按钮 -->
-                  <div class="adapter-actions">
-                    <var-button 
-                      type="primary" 
-                      size="small" 
-                      block
-                      :loading="usingAdapterId === item.adapter.adapter_id"
-                      @click="handleUseAdapter(item)"
-                    >
-                      载入到待执行缓存
-                    </var-button>
-                  </div>
                 </div>
               </div>
             </div>
@@ -463,7 +412,8 @@ async function handleUseAdapter(view: LocalAdapterView) {
   color: var(--color-primary); border-radius: 10px; font-weight: 500;
 }
 .repo-container .sub-title { font-size: 14px; font-weight: bold; color: var(--color-text); }
-.repo-container .adapter-card { display: flex; flex-direction: column; padding: 14px 16px; gap: 8px; }
+.repo-container .adapter-card { display: flex; flex-direction: column; padding: 14px 16px; gap: 8px; cursor: pointer; }
+.repo-container .adapter-card:hover { border-color: var(--color-primary); background-color: var(--color-surface-container); }
 .repo-container .version-tag {
   font-size: 10px; padding: 2px 6px; background: var(--color-body);
   color: var(--color-text-description); border-radius: 4px; font-family: monospace;
@@ -477,10 +427,6 @@ async function handleUseAdapter(view: LocalAdapterView) {
 .repo-container .adapter-footer .path-text {
   font-family: monospace; max-width: 140px; overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap;
-}
-
-.repo-container .adapter-actions {
-  margin-top: 4px;
 }
 
 .repo-container .no-data-text {

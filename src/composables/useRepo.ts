@@ -1,4 +1,3 @@
-// src/composables/useRepo.ts
 import { ref, shallowRef, computed } from 'vue';
 import type { LocalAdapterView, LocalSchoolEntry } from '@/modules/repo/types';
 import {
@@ -8,6 +7,8 @@ import {
   verifyPermission,
   loadAdapterList,
   loadAdapterCode,
+  loadAdapterMeta,
+  loadAdapterView,
   watchRepoDirectory,
 } from '@/modules/repo/repository';
 
@@ -20,6 +21,14 @@ const hasSavedHandle = ref<boolean>(false);
 
 let unwatchRepo: (() => void) | null = null;
 let refreshTimer: any = null;
+
+/** 文件变化信号 */
+const fileChangeSignal = ref(0);
+let changeTimer: any = null;
+
+export interface AdapterSelection { schoolId: string; adapterId: string }
+/** 当前选中的适配器 */
+const selectedAdapter = ref<AdapterSelection | null>(null);
 
 export function useRepo() {
   // 检查是否存在历史句柄
@@ -55,12 +64,13 @@ export function useRepo() {
     }
     
     unwatchRepo = watchRepoDirectory(handle, () => {
-      // 防抖处理：如果 300ms 内频繁保存，只触发一次刷新
       if (refreshTimer) clearTimeout(refreshTimer);
       refreshTimer = setTimeout(async () => {
-        console.log('[useRepo] 检测到本地文件变动，正在静默刷新...');
-        // silent 模式：背景刷新，不展示 loading 动画，不打断用户操作
-        await fetchData(handle, true); 
+        await fetchData(handle, true);
+        if (changeTimer) clearTimeout(changeTimer);
+        changeTimer = setTimeout(() => {
+          fileChangeSignal.value += 1;
+        }, 300);
       }, 300);
     });
   }
@@ -70,7 +80,7 @@ export function useRepo() {
     await fetchData(repoHandle.value, false);
   }
 
-  // 1. 使用上次保存的目录
+  /** 恢复上次目录 */
   async function restoreSavedRepo() {
     if (!isSupported) return;
     try {
@@ -88,7 +98,7 @@ export function useRepo() {
       }
 
       repoHandle.value = handle;
-      await fetchData(handle, true); // 此时已经在 loading 状态中，静默拉取即可
+      await fetchData(handle, true);
       
       setupWatcher(handle);
     } catch (e: any) {
@@ -99,7 +109,7 @@ export function useRepo() {
     }
   }
 
-  // 2. 主动选择新目录
+  /** 选择新目录 */
   async function selectAndInitRepo() {
     if (!isSupported) return;
     try {
@@ -128,9 +138,7 @@ export function useRepo() {
     }
   }
 
-  /**
-   * 按 category（3类）进行归类（带完备防空保护）
-   */
+  /** 按分类归组适配器 */
   const categorizedAdapters = computed(() => {
     const categories = {
       BACHELOR_AND_ASSOCIATE: [] as LocalAdapterView[],
@@ -155,9 +163,7 @@ export function useRepo() {
     return categories;
   });
 
-  /**
-   * 提取学校列表并排序：首字母大体定位，内部基于中文名称 localeCompare 排序
-   */
+  /** 学校列表（去重并排序） */
   const sortedSchools = computed(() => {
     const schoolMap = new Map<string, LocalSchoolEntry>();
     if (Array.isArray(adapterList.value)) {
@@ -180,9 +186,32 @@ export function useRepo() {
     return schools;
   });
 
-  async function getAdapterSource(view: LocalAdapterView): Promise<string> {
-    if (!repoHandle.value) throw new Error('本地仓库未加载');
-    return await loadAdapterCode(repoHandle.value, view);
+  async function getAdapterMeta(resourceFolder: string, adapterId: string) {
+    if (!repoHandle.value) return null;
+    return await loadAdapterMeta(repoHandle.value, resourceFolder, adapterId);
+  }
+
+  async function restoreRepoForBackground(): Promise<FileSystemDirectoryHandle | null> {
+    if (repoHandle.value) return repoHandle.value;
+    const handle = await getSavedRepoHandle();
+    if (!handle) return null;
+    const ok = await verifyPermission(handle);
+    return ok ? handle : null;
+  }
+
+  /** 选中适配器 */
+  function selectAdapter(schoolId: string, adapterId: string) {
+    selectedAdapter.value = { schoolId, adapterId };
+  }
+
+  /** 按 id 查出适配器的完整信息（含代码） */
+  async function resolveAdapter(schoolId: string, adapterId: string) {
+    const handle = await restoreRepoForBackground();
+    if (!handle) return null;
+    const view = await loadAdapterView(handle, schoolId, adapterId);
+    if (!view) return null;
+    const code = await loadAdapterCode(handle, view);
+    return { view, code };
   }
 
   // 初始化检查
@@ -199,7 +228,12 @@ export function useRepo() {
     hasSavedHandle,
     restoreSavedRepo,
     selectAndInitRepo,
-    getAdapterSource,
+    getAdapterMeta,
+    restoreRepoForBackground,
+    selectAdapter,
+    selectedAdapter,
+    resolveAdapter,
+    fileChangeSignal,
     refreshRepo,
   };
 }

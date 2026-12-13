@@ -1,29 +1,62 @@
-<!-- src/components/ExecutionCacheCard.vue -->
 <script setup lang="ts">
+import { computed } from 'vue';
 import { useExecutionCache } from '@/composables/useExecutionCache';
+import { useRepo } from '@/composables/useRepo';
+import type { AdapterSource } from '@/modules/execution/types';
 
-const { 
-  currentUnit, 
-  isExecuting, 
+const props = defineProps<{
+  source: AdapterSource;
+  title: string;
+  emptyText: string;
+  hardcore?: boolean;
+}>();
+
+const emit = defineEmits<{
+  (e: 'open-repo'): void;
+}>();
+
+const {
+  currentUnit,
+  isExecuting,
   hasUserScriptPermission,
-  openImportUrl, 
-  goToPermissionSettings,
-  executeAdapter 
-} = useExecutionCache();
+  reload,
+  openImportUrl,
+  executeAdapter,
+} = useExecutionCache(props.source);
+
+const repo = props.source === 'local' ? useRepo() : null;
+
+const hasRepo = computed(() => !!(repo?.repoHandle.value || repo?.hasSavedHandle.value));
+
+async function selectDirectory() {
+  if (!repo) return;
+  if (!repo.repoHandle.value && repo.hasSavedHandle.value) {
+    await repo.restoreSavedRepo();
+  } else {
+    await repo.selectAndInitRepo();
+  }
+}
+
+function openRepoList() {
+  emit('open-repo');
+}
 </script>
 
 <template>
   <div class="cache-section">
-    <div class="section-title">执行适配器</div>
+    <div class="section-title">{{ title }}</div>
 
-    <!-- 核心卡片区域 -->
     <div class="cache-card">
       <div class="cache-info">
-        <div class="cache-name">
-          {{ currentUnit ? currentUnit.name : '暂无推送的适配代码' }}
+        <div class="cache-text">
+          <div class="cache-name">
+            {{ currentUnit ? currentUnit.name : emptyText }}
+          </div>
+          <div v-if="currentUnit?.maintainer" class="cache-meta">
+            维护者：{{ currentUnit.maintainer }}
+          </div>
         </div>
-        
-        <!-- 如果存在跳转链接才显示 -->
+
         <var-button
           v-if="currentUnit?.importUrl"
           text
@@ -37,37 +70,65 @@ const {
         </var-button>
       </div>
 
-      <!-- 唯一的核心操作按钮：没代码或没权限时置灰 -->
-      <var-button
-        type="primary"
-        block
-        :disabled="!currentUnit || !hasUserScriptPermission"
-        :loading="isExecuting"
-        @click="executeAdapter"
-      >
-        开始导入
-      </var-button>
-    </div>
-
-    <!-- 卡片下方的折叠提示层：无权限时展开 -->
-    <var-collapse-transition :expand="!hasUserScriptPermission">
-      <div class="permission-alert">
-        <div class="alert-content">
-          <var-icon name="alert-circle-outline" color="var(--color-warning)" size="20" />
-          <div class="permission-text">
-            为了安全执行导入，需要您在浏览器扩展管理页开启「允许用户脚本」权限。
-          </div>
+      <div v-if="hardcore && currentUnit && 'ref' in currentUnit" class="hardcore-info">
+        <div class="meta-row">
+          <span class="meta-key">学校 id</span>
+          <span class="meta-value">{{ currentUnit.schoolId }}</span>
         </div>
+        <div class="meta-row">
+          <span class="meta-key">适配器 id</span>
+          <span class="meta-value">{{ currentUnit.adapterId }}</span>
+        </div>
+        <div class="meta-row">
+          <span class="meta-key">描述</span>
+          <span class="meta-value">{{ currentUnit.description || '暂无描述' }}</span>
+        </div>
+        <div class="meta-row">
+          <span class="meta-key">文件路径</span>
+          <span class="meta-value mono">{{ currentUnit.filePath }}</span>
+        </div>
+      </div>
+
+      <div v-if="hardcore" class="repo-actions">
+        <template v-if="!hasRepo">
+          <var-button block :loading="repo?.isLoading.value" @click="selectDirectory">
+            <template #icon><var-icon name="folder-open" /></template>
+            选择目录
+          </var-button>
+        </template>
+        <template v-else>
+          <var-button block @click="selectDirectory">
+            <template #icon><var-icon name="folder" /></template>
+            修改目录
+          </var-button>
+          <var-button block type="primary" @click="openRepoList">
+            <template #icon><var-icon name="format-list-checkbox" /></template>
+            仓库列表
+          </var-button>
+        </template>
+      </div>
+
+      <div class="action-row">
         <var-button
-          type="warning"
-          size="small"
-          class="auth-btn"
-          @click="goToPermissionSettings"
+          v-if="hardcore"
+          class="reload-btn"
+          :disabled="!currentUnit"
+          @click="reload"
         >
-          去开启权限
+          <var-icon name="refresh" size="18" />
+        </var-button>
+        <var-button
+          class="execute-btn"
+          type="primary"
+          block
+          :disabled="!currentUnit || !hasUserScriptPermission"
+          :loading="isExecuting"
+          @click="executeAdapter"
+        >
+          开始导入
         </var-button>
       </div>
-    </var-collapse-transition>
+    </div>
   </div>
 </template>
 
@@ -101,6 +162,13 @@ const {
   min-height: 24px;
 }
 
+.cache-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
 .cache-name {
   font-size: 14px;
   font-weight: 500;
@@ -108,24 +176,26 @@ const {
   word-break: break-all;
 }
 
+.cache-meta {
+  font-size: 12px;
+  color: var(--color-text-description);
+}
+
 .jump-btn {
   flex-shrink: 0;
   padding: 0;
 }
 
-/* 权限警告样式（折叠层内部） */
-.permission-alert {
+.hardcore-info {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 16px;
-  background-color: var(--color-warning-container);
-  color: var(--color-on-warning-container);
-  border-radius: 12px;
-  margin-top: 4px;
+  gap: 8px;
+  padding: 12px;
+  background-color: var(--color-surface-container-low);
+  border-radius: 8px;
 }
 
-.alert-content {
+.meta-row {
   display: flex;
   align-items: flex-start;
   gap: 8px;
@@ -133,16 +203,40 @@ const {
   line-height: 1.5;
 }
 
-.alert-content var-icon {
+.meta-key {
   flex-shrink: 0;
-  margin-top: 2px;
+  width: 64px;
+  color: var(--color-text-description);
 }
 
-.permission-text {
+.meta-value {
   flex: 1;
+  color: var(--color-text);
+  word-break: break-all;
 }
 
-.auth-btn {
-  align-self: flex-end;
+.meta-value.mono {
+  font-family: monospace;
+}
+
+.repo-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.action-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.reload-btn {
+  flex-shrink: 0;
+  min-width: 44px;
+  padding: 0 12px;
+}
+
+.execute-btn {
+  flex: 1;
 }
 </style>

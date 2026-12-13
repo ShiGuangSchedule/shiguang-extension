@@ -1,75 +1,53 @@
-// src/modules/ws/messages.ts
-import { wsConnection } from './connection';
-import type { ExtensionBridgeMessage } from './protocol';
-import { wsApiKeyItem } from '@/modules/storage';
+import { create } from '@bufbuild/protobuf';
+import type { MessageConnection } from 'vscode-jsonrpc/browser';
+import {
+  CourseTableResultSchema,
+  ExtensionEnvironmentSchema,
+  ExecuteAdapterCommandSchema,
+  AppEnvironmentSchema,
+} from '@/gen/browser_extension_bridge_pb';
+import { getRpcConnection } from './rpc';
+import { Notifications, encodePayload, decodePayload } from './protocol';
 import { executionCache } from '@/modules/execution/cache';
 import { wsState } from './state';
 import type { CourseTableImportModel } from '@/modules/adapter-export/types';
 
-/**
- * 底层通用发送函数
- */
-export async function send<P extends Record<string, unknown>>(
-  action: string,
-  payload?: P,
-): Promise<void> {
-  const apiKey = await wsApiKeyItem.getValue();
-  const message: ExtensionBridgeMessage<P> = {
-    id: crypto.randomUUID(),
-    action,
-    apiKey,
-    payload,
-  };
-  wsConnection.send(JSON.stringify(message));
-}
+/** 注册入站通知处理器 */
+export function registerHandlers(connection: MessageConnection): void {
+  connection.onNotification(Notifications.EXECUTE_ADAPTER, ({ payload }) => {
+    const command = decodePayload(ExecuteAdapterCommandSchema, payload);
+    executionCache.setPushed([{
+      name: command.adapterName || '软件推送适配',
+      code: command.adapterCode,
+      importUrl: command.targetUrl || undefined,
+      maintainer: command.maintainer || undefined,
+    }]).catch((e) => console.error('[WS] 缓存适配器失败:', e));
+  });
 
-/**
- * 连上后上报插件环境信息
- */
-export async function sendExtensionEnvironment(): Promise<void> {
-  await send('sync_extension_environment', {
-    browserName: import.meta.env.BROWSER,
-    extensionVersion: browser.runtime.getManifest().version,
+  connection.onNotification(Notifications.SYNC_APP_ENVIRONMENT, ({ payload }) => {
+    const env = decodePayload(AppEnvironmentSchema, payload);
+    wsState.appVersion = env.appVersion;
+    wsState.platform = env.platform;
   });
 }
 
-/**
- * 发送适配器解析好的课表数据给桌面端
- */
-export async function sendCourseTableResult(data: CourseTableImportModel): Promise<void> {
-  await send('course_table_result', data as unknown as Record<string, unknown>);
+/** 上报插件环境信息 */
+export function sendExtensionEnvironment(): void {
+  const env = create(ExtensionEnvironmentSchema, {
+    browserName: import.meta.env.BROWSER,
+    extensionVersion: browser.runtime.getManifest().version,
+  });
+  getRpcConnection()?.sendNotification(
+    Notifications.SYNC_EXTENSION_ENVIRONMENT,
+    { payload: encodePayload(ExtensionEnvironmentSchema, env) },
+  );
 }
 
-/**
- * 统一处理收到的 WebSocket 消息
- */
-export function handleIncomingMessage(text: string): void {
-  let message: ExtensionBridgeMessage;
-  try {
-    message = JSON.parse(text);
-  } catch (e) {
-    console.error('[WS] 消息解析失败:', e, text);
-    return;
-  }
-
-  switch (message.action) {
-    case 'execute_adapter': {
-      const payload = message.payload as any;
-      if (payload && typeof payload.adapterCode === 'string') {
-        executionCache.replaceAll([{ name: '软件推送适配', code: payload.adapterCode }])
-          .catch((e) => console.error('[WS] 缓存适配器失败:', e));
-      }
-      break;
-    }
-    case 'sync_app_environment': {
-      const payload = message.payload as any;
-      if (payload) {
-        wsState.appVersion = payload.appVersion || '';
-        wsState.platform = payload.platform || '';
-      }
-      break;
-    }
-    default:
-      break;
-  }
+/** 上报课表数据 */
+export function sendCourseTableResult(data: CourseTableImportModel): void {
+  const result = create(CourseTableResultSchema, { json: JSON.stringify(data) });
+  getRpcConnection()?.sendNotification(
+    Notifications.COURSE_TABLE_RESULT,
+    { payload: encodePayload(CourseTableResultSchema, result) },
+  );
 }

@@ -1,4 +1,3 @@
-// src/modules/ws/state.ts
 import { reactive } from 'vue';
 
 export const wsState = reactive({

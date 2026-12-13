@@ -13,8 +13,10 @@ declare module 'vue' {
   export interface GlobalComponents {
     BridgeUI: typeof import('./src/components/BridgeUI.vue')['default']
     ExecutionCacheCard: typeof import('./src/components/ExecutionCacheCard.vue')['default']
+    PermissionBar: typeof import('./src/components/PermissionBar.vue')['default']
     RepoSelector: typeof import('./src/components/RepoSelector.vue')['default']
     SidepanelToast: typeof import('./src/components/SidepanelToast.vue')['default']
+    VarBadge: typeof import('@varlet/ui')['_BadgeComponent']
     VarBottomNavigation: typeof import('@varlet/ui')['_BottomNavigationComponent']
     VarBottomNavigationItem: typeof import('@varlet/ui')['_BottomNavigationItemComponent']
     VarButton: typeof import('@varlet/ui')['_ButtonComponent']
@@ -28,6 +30,7 @@ declare module 'vue' {
     VarRadio: typeof import('@varlet/ui')['_RadioComponent']
     VarRadioGroup: typeof import('@varlet/ui')['_RadioGroupComponent']
     VarSpace: typeof import('@varlet/ui')['_SpaceComponent']
+    VarSwitch: typeof import('@varlet/ui')['_SwitchComponent']
     VarTab: typeof import('@varlet/ui')['_TabComponent']
     VarTabs: typeof import('@varlet/ui')['_TabsComponent']
     WsConnectionCard: typeof import('./src/components/WsConnectionCard.vue')['default']

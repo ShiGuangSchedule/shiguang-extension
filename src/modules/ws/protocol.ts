@@ -1,28 +1,45 @@
-// src/modules/ws/protocol.ts
+import { fromBinary, toBinary, type Message } from '@bufbuild/protobuf';
+import type { GenMessage } from '@bufbuild/protobuf/codegenv2';
+import { NotificationType } from 'vscode-jsonrpc/browser';
+import {
+  AppToExtensionMethod,
+  ExtensionToAppMethod,
+} from '@/gen/browser_extension_bridge_pb';
 
-/**
- * 桌面端与插件之间的统一消息信封。
- *
- * 桌面端（Kotlin）使用 kotlinx.serialization，encodeDefaults = false，
- * 因此值为默认值的字段（id="" / apiKey=null / code=200 / message=null）不会出现在 JSON 中。
- * 所有字段按"接收端可能读不到"处理为可选，只有 action 必填。
- */
-export interface ExtensionBridgeMessage<P extends Record<string, unknown> = Record<string, unknown>> {
-  /** 消息唯一标识。桌面端发送时总是生成 UUID；插件侧接收时可选 */
-  id?: string;
+/** 通知参数，payload 为 protobuf 二进制的 base64 文本 */
+export interface PayloadParam {
+  payload: string;
+}
 
-  /** 业务动作类型 */
-  action: string;
+const methodName = (enumObject: object, value: number): string =>
+  (enumObject as Record<number, string>)[value].toLowerCase();
 
-  /** 双向鉴权密钥。桌面端接收插件消息时校验，不匹配直接丢弃 */
-  apiKey?: string | null;
+export const Method = {
+  SYNC_APP_ENVIRONMENT: methodName(AppToExtensionMethod, AppToExtensionMethod.SYNC_APP_ENVIRONMENT),
+  EXECUTE_ADAPTER: methodName(AppToExtensionMethod, AppToExtensionMethod.EXECUTE_ADAPTER),
+  COURSE_TABLE_RESULT: methodName(ExtensionToAppMethod, ExtensionToAppMethod.COURSE_TABLE_RESULT),
+  REPORT_LOG: methodName(ExtensionToAppMethod, ExtensionToAppMethod.REPORT_LOG),
+  SYNC_EXTENSION_ENVIRONMENT: methodName(ExtensionToAppMethod, ExtensionToAppMethod.SYNC_EXTENSION_ENVIRONMENT),
+} as const;
 
-  /** 业务数据载体，必须是 JSON 对象（对应 Kotlin 的 JsonObject） */
-  payload?: P | null;
+export const Notifications = {
+  SYNC_APP_ENVIRONMENT: new NotificationType<PayloadParam, void>(Method.SYNC_APP_ENVIRONMENT),
+  EXECUTE_ADAPTER: new NotificationType<PayloadParam, void>(Method.EXECUTE_ADAPTER),
+  COURSE_TABLE_RESULT: new NotificationType<PayloadParam, void>(Method.COURSE_TABLE_RESULT),
+  REPORT_LOG: new NotificationType<PayloadParam, void>(Method.REPORT_LOG),
+  SYNC_EXTENSION_ENVIRONMENT: new NotificationType<PayloadParam, void>(Method.SYNC_EXTENSION_ENVIRONMENT),
+} as const;
 
-  /** 状态码。桌面端默认 200，值为 200 时不序列化 */
-  code?: number;
+/** protobuf 消息编码为 base64 */
+export function encodePayload<T extends Message>(schema: GenMessage<T>, message: T): string {
+  const bytes = toBinary(schema, message);
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
 
-  /** 附加提示或错误信息 */
-  message?: string | null;
+/** base64 解码为 protobuf 消息 */
+export function decodePayload<T extends Message>(schema: GenMessage<T>, payload: string): T {
+  const bytes = Uint8Array.from(atob(payload), (char) => char.charCodeAt(0));
+  return fromBinary(schema, bytes);
 }

@@ -21,3 +21,9 @@ export const exportStrategyItem = storage.defineItem<ExportStrategy>(
   'local:pref:export-strategy',
   { fallback: 'file' }
 );
+
+// 开发者模式：开启后显示本地文件适配器相关功能
+export const developerModeItem = storage.defineItem<boolean>(
+  'local:pref:developer-mode',
+  { fallback: false }
+);

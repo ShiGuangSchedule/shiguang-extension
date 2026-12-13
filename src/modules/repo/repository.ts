@@ -1,5 +1,3 @@
-// src/modules/repo/repository.ts
-
 import { load } from 'js-yaml';
 import type {
   LocalRootIndex,
@@ -11,9 +9,6 @@ const IDB_NAME = 'shiguang-adapter';
 const IDB_STORE = 'handles';
 const IDB_KEY = 'repo-dir';
 
-// ============================================================
-// IndexedDB 持久化目录句柄相关操作
-// ============================================================
 function openDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(IDB_NAME, 1);
@@ -47,9 +42,6 @@ async function idbSet(key: string, value: unknown): Promise<void> {
   });
 }
 
-// ============================================================
-// 目录选择与权限校验
-// ============================================================
 export function isFileSystemAccessSupported(): boolean {
   return typeof (window as any).showDirectoryPicker === 'function';
 }
@@ -76,9 +68,6 @@ export async function verifyPermission(
   return false;
 }
 
-// ============================================================
-// 文件内容读取
-// ============================================================
 async function readTextFile(
   root: FileSystemDirectoryHandle,
   path: string,
@@ -102,9 +91,6 @@ async function readTextFile(
   return await file.text();
 }
 
-// ============================================================
-// 适配器数据解析
-// ============================================================
 export async function loadAdapterList(
   dir: FileSystemDirectoryHandle,
 ): Promise<LocalAdapterView[]> {
@@ -137,14 +123,46 @@ export async function loadAdapterCode(
   return await readTextFile(dir, path);
 }
 
-// ============================================================
-// 目录实时监听（静默执行）
-// ============================================================
+/** 按学校 id + 适配器 id 从仓库查出完整视图 */
+export async function loadAdapterView(
+  dir: FileSystemDirectoryHandle,
+  schoolId: string,
+  adapterId: string,
+): Promise<LocalAdapterView | null> {
+  const list = await loadAdapterList(dir);
+  return list.find(
+    (item) => item.school.id === schoolId && item.adapter.adapter_id === adapterId,
+  ) ?? null;
+}
+
+/** 按学校文件夹 + 适配器 id 读取最新元数据（yaml 热更新用） */
+export async function loadAdapterMeta(
+  dir: FileSystemDirectoryHandle,
+  resourceFolder: string,
+  adapterId: string,
+): Promise<Pick<LocalAdapterView['adapter'], 'adapter_name' | 'description' | 'maintainer' | 'import_url' | 'asset_js_path'> | null> {
+  try {
+    const adaptersText = await readTextFile(dir, `resources/${resourceFolder}/adapters.yaml`);
+    const adaptersFile = load(adaptersText) as LocalAdaptersFile;
+    const adapter = adaptersFile?.adapters?.find((item) => item.adapter_id === adapterId);
+    if (!adapter) return null;
+    return {
+      adapter_name: adapter.adapter_name,
+      description: adapter.description,
+      maintainer: adapter.maintainer,
+      import_url: adapter.import_url,
+      asset_js_path: adapter.asset_js_path,
+    };
+  } catch (e) {
+    console.warn('[repo] 读取适配器元数据失败:', e);
+    return null;
+  }
+}
+
 export function watchRepoDirectory(
   handle: FileSystemDirectoryHandle,
   onUpdate: () => void
 ): () => void {
-  // 兼容性检查：仅在支持 FileSystemObserver 的浏览器中启用
   if (typeof window === 'undefined' || !('FileSystemObserver' in window)) {
     return () => {};
   }
@@ -156,7 +174,6 @@ export function watchRepoDirectory(
       }
     });
 
-    // 递归监听目录，确保能捕获到子目录（如 resources/xxx/）内的文件变动
     observer.observe(handle, { recursive: true });
 
     return () => {

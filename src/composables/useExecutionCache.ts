@@ -1,37 +1,65 @@
-// src/composables/useExecutionCache.ts
-import { ref, computed, onMounted, onUnmounted } from 'vue';
-import { storage } from '#imports';
+import { ref, watch, onMounted, onUnmounted } from 'vue';
 import { browser } from 'wxt/browser';
-import type { CachedCodeUnit } from '@/modules/execution/types';
+import type { AdapterSource, AdapterUnit, LocalAdapter } from '@/modules/execution/types';
+import {
+  executionCache,
+  watchPushedCache,
+  watchLocalCache,
+} from '@/modules/execution/cache';
+import { useRepo } from '@/composables/useRepo';
 import { showSidepanelToast } from '@/composables/useSidepanelToast';
 
-export function useExecutionCache() {
-  const units = ref<CachedCodeUnit[]>([]);
+export function useExecutionCache(source: AdapterSource) {
+  const currentUnit = ref<AdapterUnit | null>(null);
   const isExecuting = ref(false);
-  
-  // 权限状态
   const hasUserScriptPermission = ref(false);
 
-  const cacheItem = storage.defineItem<CachedCodeUnit[]>('local:execution-cache', { fallback: [] });
-  let unwatch: (() => void) | null = null;
+  const repo = source === 'local' ? useRepo() : null;
 
-  // 检查权限（区分 Chrome 和 Firefox 的检测机制）
+  /** 从仓库 id 重建本地缓存 */
+  async function rebuildLocal(): Promise<void> {
+    if (!repo) return;
+    const selection = repo.selectedAdapter.value;
+    if (!selection) return;
+
+    const resolved = await repo.resolveAdapter(selection.schoolId, selection.adapterId);
+    if (!resolved) {
+      showSidepanelToast('未在仓库中找到该适配器');
+      return;
+    }
+
+    const { view, code } = resolved;
+    const unit: LocalAdapter = {
+      name: `${view.school.name} - ${view.adapter.adapter_name}`,
+      code,
+      schoolId: view.school.id,
+      adapterId: view.adapter.adapter_id,
+      description: view.adapter.description,
+      filePath: view.adapter.asset_js_path,
+      importUrl: view.adapter.import_url,
+      maintainer: view.adapter.maintainer,
+      ref: {
+        schoolId: view.school.id,
+        adapterId: view.adapter.adapter_id,
+        resourceFolder: view.school.resource_folder,
+        assetJsPath: view.adapter.asset_js_path,
+      },
+    };
+    await executionCache.setLocal([unit]);
+  }
+
+  async function refresh() {
+    currentUnit.value = source === 'app'
+      ? executionCache.getLatestPushed()
+      : executionCache.getLatestLocal();
+  }
+
   async function checkPermission() {
     try {
       if (import.meta.env.FIREFOX) {
-        // Firefox 下，userScripts 是 optional_permissions
-        const has = await browser.permissions.contains({ permissions: ['userScripts'] });
-        if (has !== hasUserScriptPermission.value) {
-          console.log('[权限检测] Firefox userScripts 状态变化:', has);
-          hasUserScriptPermission.value = has;
-        }
+        hasUserScriptPermission.value = await browser.permissions.contains({ permissions: ['userScripts'] });
       } else {
-        // Chrome / Edge 下，必须在设置里手动开启开关，开启后 browser.userScripts 才会存在
-        const has = !!(browser as any).userScripts;
-        if (has !== hasUserScriptPermission.value) {
-          console.log('[权限检测] Chrome/Edge userScripts 状态变化:', has);
-          hasUserScriptPermission.value = has;
-        }
+        hasUserScriptPermission.value = !!(browser as any).userScripts;
       }
     } catch (e) {
       console.error('[权限检测] 检测异常:', e);
@@ -39,27 +67,55 @@ export function useExecutionCache() {
     }
   }
 
+  function onFocus() {
+    checkPermission();
+  }
+
+  let unwatch: (() => void) | null = null;
+
   onMounted(async () => {
+    await executionCache.init();
+    await refresh();
     await checkPermission();
-
-    units.value = await cacheItem.getValue();
-    unwatch = cacheItem.watch((newValue) => {
-      units.value = newValue || [];
-    });
-
-    // 当用户去设置页开启权限后切回侧边栏，重新检查权限状态
-    window.addEventListener('focus', checkPermission);
+    if (repo) {
+      await rebuildLocal();
+      await refresh();
+      unwatch = watchLocalCache(refresh);
+    } else {
+      unwatch = watchPushedCache(refresh);
+    }
+    window.addEventListener('focus', onFocus);
   });
 
   onUnmounted(() => {
-    if (unwatch) unwatch();
-    window.removeEventListener('focus', checkPermission);
+    unwatch?.();
+    window.removeEventListener('focus', onFocus);
   });
 
-  const currentUnit = computed(() => {
-    if (!units.value || units.value.length === 0) return null;
-    return units.value[units.value.length - 1];
-  });
+  if (repo) {
+    watch(
+      () => [repo.selectedAdapter.value?.schoolId, repo.selectedAdapter.value?.adapterId],
+      async () => {
+        await rebuildLocal();
+        await refresh();
+      },
+    );
+
+    watch(
+      () => repo.fileChangeSignal.value,
+      async () => {
+        await rebuildLocal();
+        await refresh();
+      },
+    );
+  }
+
+  /** 手动刷新本地适配器 */
+  async function reload() {
+    await rebuildLocal();
+    await refresh();
+    showSidepanelToast('已刷新');
+  }
 
   function openImportUrl() {
     if (currentUnit.value?.importUrl) {
@@ -67,19 +123,6 @@ export function useExecutionCache() {
     }
   }
 
-  // 跳转授权页
-  function goToPermissionSettings() {
-    if (import.meta.env.FIREFOX) {
-      browser.tabs.create({ url: 'about:addons' });
-      showSidepanelToast('请在附加组件管理器中，找到拾光并授予权限');
-    } else {
-      const url = `chrome://extensions/?id=${browser.runtime.id}`;
-      browser.tabs.create({ url });
-      showSidepanelToast('请在页面中开启“允许运行用户脚本”权限');
-    }
-  }
-
-  // 执行适配器
   async function executeAdapter() {
     if (!currentUnit.value || isExecuting.value) return;
     if (!hasUserScriptPermission.value) {
@@ -91,17 +134,15 @@ export function useExecutionCache() {
     try {
       const tabs = await browser.tabs.query({ active: true, currentWindow: true });
       const tab = tabs[0];
-      
       if (!tab?.id) {
         showSidepanelToast('没有找到当前激活的页面');
         return;
       }
 
       showSidepanelToast('正在执行适配器...');
-
-      const response: any = await browser.tabs.sendMessage(tab.id, { 
-        type: 'TEST_ADAPTER_CODE', 
-        data: currentUnit.value.code 
+      const response: any = await browser.tabs.sendMessage(tab.id, {
+        type: 'TEST_ADAPTER_CODE',
+        data: currentUnit.value.code,
       });
 
       if (!response?.success) {
@@ -118,8 +159,9 @@ export function useExecutionCache() {
     currentUnit,
     isExecuting,
     hasUserScriptPermission,
+    refresh,
+    reload,
     openImportUrl,
-    goToPermissionSettings,
     executeAdapter,
   };
 }
