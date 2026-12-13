@@ -1,0 +1,80 @@
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  submit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Zip extensions
+        run: |
+          npm run zip
+          npm run zip:firefox
+
+      - name: List built ZIPs
+        run: ls -lh .output/*.zip
+
+      - name: Create draft release
+        shell: bash
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" .output/*-chrome.zip .output/*-firefox.zip --clobber
+          else
+            gh release create "$TAG" \
+              --draft \
+              --title "$TAG" \
+              .output/*-chrome.zip .output/*-firefox.zip
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Submit to stores
+        shell: bash
+        env:
+          # Chrome Web Store
+          # CHROME_EXTENSION_ID: ${{ secrets.CHROME_EXTENSION_ID }}
+          # CHROME_CLIENT_ID: ${{ secrets.CHROME_CLIENT_ID }}
+          # CHROME_CLIENT_SECRET: ${{ secrets.CHROME_CLIENT_SECRET }}
+          # CHROME_REFRESH_TOKEN: ${{ secrets.CHROME_REFRESH_TOKEN }}
+          # Firefox Addon Store
+          FIREFOX_EXTENSION_ID: ${{ secrets.FIREFOX_EXTENSION_ID }}
+          FIREFOX_JWT_ISSUER: ${{ secrets.FIREFOX_JWT_ISSUER }}
+          FIREFOX_JWT_SECRET: ${{ secrets.FIREFOX_JWT_SECRET }}
+          # Edge Addons
+          EDGE_CLIENT_ID: ${{ secrets.EDGE_CLIENT_ID }}
+          EDGE_API_KEY: ${{ secrets.EDGE_API_KEY }}
+          EDGE_PRODUCT_ID: ${{ secrets.EDGE_PRODUCT_ID }}
+        run: |
+          npx wxt submit \
+            --firefox-zip .output/*-firefox.zip \
+            --firefox-sources-zip .output/*-sources.zip \
+            --edge-zip .output/*-chrome.zip
+          # --chrome-zip .output/*-chrome.zip \
+
+      - name: Upload ZIPs as artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: extension-zips
+          path: .output/*.zip
+          if-no-files-found: warn
