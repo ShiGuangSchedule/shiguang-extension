@@ -2,9 +2,13 @@ import { ref, shallowRef, computed } from 'vue';
 import type { LocalAdapterView, LocalSchoolEntry } from '@/modules/repo/types';
 import {
   isFileSystemAccessSupported,
+  isSnapshotFallback,
   pickRepoDirectory,
+  pickRepoSnapshot,
   getSavedRepoHandle,
   verifyPermission,
+  handleToSource,
+  type RepoSource,
   loadAdapterList,
   loadAdapterCode,
   loadAdapterMeta,
@@ -13,7 +17,7 @@ import {
 } from '@/modules/repo/repository';
 
 const isSupported = isFileSystemAccessSupported();
-const repoHandle = shallowRef<FileSystemDirectoryHandle | null>(null);
+const repoSource = shallowRef<RepoSource | null>(null);
 const adapterList = ref<LocalAdapterView[]>([]);
 const isLoading = ref<boolean>(false);
 const errorMessage = ref<string | null>(null);
@@ -31,7 +35,6 @@ export interface AdapterSelection { schoolId: string; adapterId: string }
 const selectedAdapter = ref<AdapterSelection | null>(null);
 
 export function useRepo() {
-  // 检查是否存在历史句柄
   async function checkSavedHandle() {
     if (!isSupported) return;
     try {
@@ -42,11 +45,11 @@ export function useRepo() {
     }
   }
 
-  async function fetchData(handle: FileSystemDirectoryHandle, silent = false) {
+  async function fetchData(source: RepoSource, silent = false) {
     if (!silent) isLoading.value = true;
     try {
       errorMessage.value = null;
-      const list = await loadAdapterList(handle);
+      const list = await loadAdapterList(source);
       adapterList.value = list;
     } catch (e: any) {
       console.error('[useRepo] 加载仓库失败:', e);
@@ -56,17 +59,17 @@ export function useRepo() {
     }
   }
 
-  function setupWatcher(handle: FileSystemDirectoryHandle) {
+  function setupWatcher(source: RepoSource) {
     // 清理旧监听
     if (unwatchRepo) {
       unwatchRepo();
       unwatchRepo = null;
     }
-    
-    unwatchRepo = watchRepoDirectory(handle, () => {
+
+    unwatchRepo = watchRepoDirectory(source, () => {
       if (refreshTimer) clearTimeout(refreshTimer);
       refreshTimer = setTimeout(async () => {
-        await fetchData(handle, true);
+        await fetchData(source, true);
         if (changeTimer) clearTimeout(changeTimer);
         changeTimer = setTimeout(() => {
           fileChangeSignal.value += 1;
@@ -76,11 +79,14 @@ export function useRepo() {
   }
 
   async function refreshRepo() {
-    if (!repoHandle.value) return;
-    await fetchData(repoHandle.value, false);
+    if (isSnapshotFallback()) {
+      await selectAndInitRepo();
+      return;
+    }
+    if (!repoSource.value) return;
+    await fetchData(repoSource.value, false);
   }
 
-  /** 恢复上次目录 */
   async function restoreSavedRepo() {
     if (!isSupported) return;
     try {
@@ -97,10 +103,11 @@ export function useRepo() {
         throw new Error('未获得该目录的读取权限，请重新选择');
       }
 
-      repoHandle.value = handle;
-      await fetchData(handle, true);
-      
-      setupWatcher(handle);
+      const source = handleToSource(handle);
+      repoSource.value = source;
+      await fetchData(source, true);
+
+      setupWatcher(source);
     } catch (e: any) {
       console.error('[useRepo] 恢复历史仓库失败:', e);
       errorMessage.value = e?.message || '恢复历史仓库失败';
@@ -109,30 +116,44 @@ export function useRepo() {
     }
   }
 
-  /** 选择新目录 */
-  async function selectAndInitRepo() {
-    if (!isSupported) return;
+  /** 选择新目录，成功返回 true */
+  async function selectAndInitRepo(): Promise<boolean> {
     try {
       isLoading.value = true;
       errorMessage.value = null;
 
-      const handle = await pickRepoDirectory();
-      const hasPerm = await verifyPermission(handle);
-      
-      if (!hasPerm) {
-        throw new Error('未获得该目录的读取权限');
+      let source: RepoSource | null;
+
+      if (isSnapshotFallback()) {
+        source = await pickRepoSnapshot();
+        console.log('[Repo] snapshot 选择结果:', source ? `文件数 ${source.files?.size}` : 'null(取消)');
+        if (!source) {
+          return false;
+        }
+      } else {
+        const handle = await pickRepoDirectory();
+        const hasPerm = await verifyPermission(handle);
+        if (!hasPerm) {
+          throw new Error('未获得该目录的读取权限');
+        }
+        source = handleToSource(handle);
       }
 
-      repoHandle.value = handle;
-      await fetchData(handle, true);
-      hasSavedHandle.value = true;
-      
-      setupWatcher(handle);
+      repoSource.value = source;
+      await fetchData(source, true);
+      hasSavedHandle.value = source.kind === 'handle';
+
+      setupWatcher(source);
+      console.log('[Repo] 初始化完成, repoSource.kind =', repoSource.value?.kind, ', 适配器数 =', adapterList.value.length, ', error =', errorMessage.value);
+      return !errorMessage.value;
     } catch (e: any) {
       if (e?.name !== 'AbortError') {
         console.error('[useRepo] 选择仓库目录失败:', e);
         errorMessage.value = e?.message || '选择目录失败';
+      } else {
+        console.log('[Repo] 用户取消了目录选择 (AbortError)');
       }
+      return false;
     } finally {
       isLoading.value = false;
     }
@@ -187,30 +208,32 @@ export function useRepo() {
   });
 
   async function getAdapterMeta(resourceFolder: string, adapterId: string) {
-    if (!repoHandle.value) return null;
-    return await loadAdapterMeta(repoHandle.value, resourceFolder, adapterId);
+    if (!repoSource.value) return null;
+    return await loadAdapterMeta(repoSource.value, resourceFolder, adapterId);
   }
 
-  async function restoreRepoForBackground(): Promise<FileSystemDirectoryHandle | null> {
-    if (repoHandle.value) return repoHandle.value;
+  async function restoreRepoForBackground(): Promise<RepoSource | null> {
+    if (repoSource.value) return repoSource.value;
+    if (!isSupported) return null;
     const handle = await getSavedRepoHandle();
     if (!handle) return null;
     const ok = await verifyPermission(handle);
-    return ok ? handle : null;
+    return ok ? handleToSource(handle) : null;
   }
+
+  const repoHandle = computed(() => repoSource.value);
 
   /** 选中适配器 */
   function selectAdapter(schoolId: string, adapterId: string) {
     selectedAdapter.value = { schoolId, adapterId };
   }
 
-  /** 按 id 查出适配器的完整信息（含代码） */
   async function resolveAdapter(schoolId: string, adapterId: string) {
-    const handle = await restoreRepoForBackground();
-    if (!handle) return null;
-    const view = await loadAdapterView(handle, schoolId, adapterId);
+    const source = await restoreRepoForBackground();
+    if (!source) return null;
+    const view = await loadAdapterView(source, schoolId, adapterId);
     if (!view) return null;
-    const code = await loadAdapterCode(handle, view);
+    const code = await loadAdapterCode(source, view);
     return { view, code };
   }
 
@@ -219,6 +242,7 @@ export function useRepo() {
 
   return {
     isSupported,
+    isSnapshotFallback,
     repoHandle,
     adapterList,
     categorizedAdapters,

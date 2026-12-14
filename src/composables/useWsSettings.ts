@@ -48,7 +48,7 @@ async function testConnection(): Promise<{ connected: boolean }> {
     await connectWith(port, state.draftApiKey);
     return { connected: true };
   } catch (e) {
-    console.error(e);
+    console.error('[WS] 测试连接失败:', e);
     return { connected: false };
   } finally {
     state.isApplying = false;
@@ -69,7 +69,7 @@ async function apply(): Promise<{ connected: boolean }> {
     await connect();
     return { connected: true };
   } catch (e) {
-    console.error(e);
+    console.error('[WS] 保存并连接失败:', e);
     return { connected: false };
   } finally {
     state.isApplying = false;

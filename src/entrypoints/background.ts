@@ -33,7 +33,8 @@ export default defineBackground(() => {
 
   // 点击扩展图标打开侧边栏：Firefox 用 sidebarAction，Chrome 用 sidePanel
   if (import.meta.env.FIREFOX) {
-    browser.browserAction.onClicked.addListener(() => {
+    const actionApi = (browser as any).action ?? (browser as any).browserAction;
+    actionApi.onClicked.addListener(() => {
       (browser as any).sidebarAction.open();
     });
   } else if ('sidePanel' in browser) {

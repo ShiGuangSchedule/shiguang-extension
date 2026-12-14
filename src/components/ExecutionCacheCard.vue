@@ -32,8 +32,12 @@ async function selectDirectory() {
   if (!repo) return;
   if (!repo.repoHandle.value && repo.hasSavedHandle.value) {
     await repo.restoreSavedRepo();
-  } else {
-    await repo.selectAndInitRepo();
+    return;
+  }
+  const ok = await repo.selectAndInitRepo();
+  console.log('[Repo] selectDirectory 结果:', ok, ', isSnapshotFallback:', repo.isSnapshotFallback(), ', hasRepo:', hasRepo.value);
+  if (ok && repo.isSnapshotFallback()) {
+    emit('open-repo');
   }
 }
 

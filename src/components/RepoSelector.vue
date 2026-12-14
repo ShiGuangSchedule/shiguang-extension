@@ -8,7 +8,6 @@ const emit = defineEmits<{
 }>();
 
 const {
-  isSupported,
   repoHandle,
   adapterList,
   sortedSchools,
@@ -95,9 +94,6 @@ function handleUseAdapter(view: LocalAdapterView) {
 
 <template>
   <div class="repo-container">
-    <var-cell v-if="!isSupported" type="danger" title="环境不支持" description="当前浏览器不支持 File System Access API，请使用 Chromium 内核浏览器。" />
-
-    <template v-else>
       <div v-if="!repoHandle" class="empty-state">
         <p class="empty-desc">请先在首页的“本地文件适配器”卡片中选择仓库目录。</p>
       </div>
@@ -243,7 +239,6 @@ function handleUseAdapter(view: LocalAdapterView) {
       </div>
 
       <var-cell v-if="errorMessage" type="danger" :description="errorMessage" />
-    </template>
   </div>
 </template>
 

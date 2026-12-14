@@ -8,11 +8,12 @@ import {
 } from '@/modules/execution/cache';
 import { useRepo } from '@/composables/useRepo';
 import { showSidepanelToast } from '@/composables/useSidepanelToast';
+import { useUserScriptPermission } from '@/composables/useUserScriptPermission';
 
 export function useExecutionCache(source: AdapterSource) {
   const currentUnit = ref<AdapterUnit | null>(null);
   const isExecuting = ref(false);
-  const hasUserScriptPermission = ref(false);
+  const { hasPermission: hasUserScriptPermission, checkPermission } = useUserScriptPermission();
 
   const repo = source === 'local' ? useRepo() : null;
 
@@ -52,19 +53,6 @@ export function useExecutionCache(source: AdapterSource) {
     currentUnit.value = source === 'app'
       ? executionCache.getLatestPushed()
       : executionCache.getLatestLocal();
-  }
-
-  async function checkPermission() {
-    try {
-      if (import.meta.env.FIREFOX) {
-        hasUserScriptPermission.value = await browser.permissions.contains({ permissions: ['userScripts'] });
-      } else {
-        hasUserScriptPermission.value = !!(browser as any).userScripts;
-      }
-    } catch (e) {
-      console.error('[权限检测] 检测异常:', e);
-      hasUserScriptPermission.value = false;
-    }
   }
 
   function onFocus() {

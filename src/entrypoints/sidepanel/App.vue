@@ -25,7 +25,7 @@ onMounted(async () => {
   try {
     await connect();
   } catch (e: any) {
-    console.warn('[SidePanel] WS 连接失败:', e.message);
+    console.warn('[WS] 启动时连接失败:', e.message, '— 请检查桌面应用是否运行、端口与 API Key 是否正确');
   }
 });
 

@@ -13,6 +13,8 @@ export default defineConfig({
   srcDir: 'src',
   publicDir: 'public',
 
+  manifestVersion: 3,
+
   autoIcons: {
     baseIconPath: 'assets/icon.png',
   },
@@ -51,6 +53,9 @@ export default defineConfig({
       ],
       optional_permissions: ['userScripts'],
       host_permissions: ['<all_urls>'],
+      content_security_policy: {
+        extension_pages: "script-src 'self'; object-src 'self';",
+      },
       sidebar_action: { default_panel: 'sidepanel.html' },
       browser_specific_settings: {
         gecko: {

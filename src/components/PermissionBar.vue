@@ -1,22 +1,11 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue';
+import { onMounted, onUnmounted } from 'vue';
 import { browser } from 'wxt/browser';
 import { showSidepanelToast } from '@/composables/useSidepanelToast';
+import { useUserScriptPermission } from '@/composables/useUserScriptPermission';
 
-const hasPermission = ref(false);
-
-async function checkPermission() {
-  try {
-    if (import.meta.env.FIREFOX) {
-      hasPermission.value = await browser.permissions.contains({ permissions: ['userScripts'] });
-    } else {
-      hasPermission.value = !!(browser as any).userScripts;
-    }
-  } catch (e) {
-    console.error('[权限检测] 检测异常:', e);
-    hasPermission.value = false;
-  }
-}
+const isFirefox = import.meta.env.FIREFOX;
+const { hasPermission, checkPermission, requestPermission } = useUserScriptPermission();
 
 function onFocus() {
   checkPermission();
@@ -31,10 +20,13 @@ onUnmounted(() => {
   window.removeEventListener('focus', onFocus);
 });
 
-function goToPermissionSettings() {
-  if (import.meta.env.FIREFOX) {
-    browser.tabs.create({ url: 'about:addons' });
-    showSidepanelToast('请在附加组件管理器中，找到拾光并授予权限');
+async function goToPermissionSettings() {
+  const granted = await requestPermission();
+
+  if (granted) {
+    showSidepanelToast('已授予用户脚本权限');
+  } else if (isFirefox) {
+    showSidepanelToast('未授予用户脚本权限，请重试');
   } else {
     browser.tabs.create({ url: `chrome://extensions/?id=${browser.runtime.id}` });
     showSidepanelToast('请在页面中开启“允许运行用户脚本”权限');
@@ -46,7 +38,9 @@ function goToPermissionSettings() {
   <div v-if="!hasPermission" class="permission-bar">
     <var-icon name="alert-circle-outline" color="var(--color-warning)" size="18" />
     <span class="permission-text">需开启「允许用户脚本」权限才能执行导入</span>
-    <var-button size="small" type="warning" @click="goToPermissionSettings">去开启</var-button>
+    <var-button size="small" type="warning" @click="goToPermissionSettings">
+      {{ isFirefox ? '授予权限' : '去开启' }}
+    </var-button>
   </div>
 </template>
 

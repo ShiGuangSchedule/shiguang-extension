@@ -16,7 +16,9 @@ const rpcLogger: Logger = {
 
 /** 使用指定配置建立连接 */
 export async function connectWith(port: number, apiKey: string): Promise<void> {
+  console.log('[WS] connectWith: 端口 =', port, ', API Key 已配置 =', !!apiKey);
   if (!apiKey) {
+    console.error('[WS] API Key 为空，终止连接');
     throw new Error('WebSocket API Key 未配置');
   }
 
@@ -33,6 +35,7 @@ export async function connectWith(port: number, apiKey: string): Promise<void> {
   });
 
   wsState.isConnected = true;
+  console.log('[WS] 连接成功，已发送扩展环境信息');
   sendExtensionEnvironment();
 }
 
@@ -40,11 +43,13 @@ export async function connectWith(port: number, apiKey: string): Promise<void> {
 export async function connect(): Promise<void> {
   const port = await wsPortItem.getValue();
   const apiKey = await wsApiKeyItem.getValue();
+  console.log('[WS] connect: 从存储读取配置', { port, apiKeyConfigured: !!apiKey });
   await connectWith(port, apiKey);
 }
 
 /** 断开当前连接 */
 export function disconnect(): void {
+  console.log('[WS] disconnect: 主动断开连接');
   getRpcConnection()?.dispose();
   setRpcConnection(null);
   wsConnection.close();
